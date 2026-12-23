@@ -113,7 +113,7 @@ export const transcribe = () => work(async (): Promise<SpeechResult> => {
   const pieces = speechPieces(audio, RATE)
   if (pieces.length === 0) throw new Error('This video is silent.')
   say('Loading the speech model…')
-  await navigator.storage.persist?.()
+  navigator.storage.persist?.().catch(() => {})
   const result = await recognize(
     { audio, pieces, language: language.value, model: model.value as ModelName },
     (event) => {

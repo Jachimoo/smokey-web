@@ -1,9 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { defineConfig, type Plugin } from 'vite'
 
-// WebAssembly threads work only on isolated pages.
-const headers = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }
-
 /** Lets src/selftest.ts read test videos and save its results. Exists only in the dev server. */
 const selftest: Plugin = {
   name: 'selftest',
@@ -34,8 +31,8 @@ const selftest: Plugin = {
 
 export default defineConfig({
   plugins: [selftest],
-  server: { port: 5188, strictPort: true, headers },
-  preview: { port: 5188, strictPort: true, headers },
+  server: { port: 5188, strictPort: true },
+  preview: { port: 5188, strictPort: true },
   worker: { format: 'es' },
   build: { target: 'es2023', chunkSizeWarningLimit: 4000 },
   optimizeDeps: { exclude: ['@huggingface/transformers'] },

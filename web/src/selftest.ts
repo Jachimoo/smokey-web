@@ -1,5 +1,6 @@
-import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny'
+import { CanvasSink } from 'mediabunny'
 import { getSrt, makeVideo, openFile, transcribe } from './main'
+import { withInput } from './media'
 
 /**
  * Runs the whole path in the current browser: /?selftest=name.mp4&language=pl&model=fast
@@ -11,6 +12,14 @@ export async function run(params: URLSearchParams) {
   const report: Record<string, unknown> = { source, browser: navigator.userAgent }
   const put = (name: string, body: BodyInit) => fetch(`/__selftest/${name}`, { method: 'PUT', body })
   const errorText = () => document.querySelector('#status.error span')?.textContent ?? 'no result'
+  const started = performance.now()
+  const seconds = () => Math.round((performance.now() - started) / 1000)
+  const problems: string[] = []
+  addEventListener('error', (event) => problems.push(event.message))
+  addEventListener('unhandledrejection', (event) => problems.push(String(event.reason)))
+  const pulse = setInterval(() => put(`${label}-now.json`, JSON.stringify({
+    seconds: seconds(), status: document.querySelector('#status span')?.textContent, problems, visible: document.visibilityState,
+  })), 2000)
   try {
     for (const id of ['language', 'model']) {
       const value = params.get(id)
@@ -42,12 +51,12 @@ export async function run(params: URLSearchParams) {
   } catch (error) {
     report.error = String(error)
   }
+  clearInterval(pulse)
   await put(`${label}.json`, JSON.stringify(report, null, 1))
   document.title = report.ok ? 'selftest ok' : 'selftest failed'
 }
 
-async function describe(file: Blob) {
-  using input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
+const describe = (file: Blob) => withInput(file, async (input) => {
   const video = (await input.getPrimaryVideoTrack())!
   const audio = await input.getPrimaryAudioTrack()
   let frames = 0
@@ -56,4 +65,4 @@ async function describe(file: Blob) {
     frames, width: await video.getDisplayWidth(), height: await video.getDisplayHeight(),
     duration: await input.computeDuration(), audio: audio ? await audio.getCodec() : null,
   }
-}
+})

@@ -6,6 +6,8 @@ import type { ModelName, SpeechEvent, SpeechRequest, Word } from './speech'
 env.allowLocalModels = false
 env.useCustomCache = true
 env.customCache = modelCache
+// Its threads start from the library's own file, which no longer exists after bundling. The GPU does the work anyway.
+env.backends.onnx.wasm!.numThreads = 1
 env.backends.onnx.wasm!.wasmPaths = { wasm: new URL(runtime, self.location.href).href }
 
 const models = {
@@ -24,7 +26,8 @@ async function load(name: ModelName) {
   const model = models[name]
   const run = await pipeline('automatic-speech-recognition', model.id, {
     device: 'webgpu',
-    dtype: { encoder_model: model.encoder, decoder_model_merged: model.decoder },
+    // The library loads the encoder as `encoder_model`, but looks up its size as `model`.
+    dtype: { model: model.encoder, encoder_model: model.encoder, decoder_model_merged: model.decoder },
     progress_callback: (info) => {
       if (info.status === 'progress_total') send({ type: 'model', loaded: info.loaded, total: info.total })
     },

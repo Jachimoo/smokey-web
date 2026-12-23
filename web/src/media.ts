@@ -7,8 +7,16 @@ export const RATE = 16000
 
 export type Media = { file: File; width: number; height: number; duration: number; hdr: boolean; audio: Float32Array | null }
 
-export async function open(file: File): Promise<Media> {
-  using input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
+export async function withInput<T>(file: Blob, action: (input: Input) => Promise<T>) {
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
+  try {
+    return await action(input)
+  } finally {
+    input.dispose()
+  }
+}
+
+export const open = (file: File) => withInput(file, async (input): Promise<Media> => {
   if (!(await input.canRead())) throw new Error('This file is not a video smokey can read. Try an MP4 or MOV file.')
   const video = await input.getPrimaryVideoTrack()
   if (!video) throw new Error('This file has no video track.')
@@ -17,7 +25,7 @@ export async function open(file: File): Promise<Media> {
     video.getDisplayWidth(), video.getDisplayHeight(), input.computeDuration(), video.hasHighDynamicRange(),
   ])
   return { file, width, height, duration, hdr, audio: await readAudio(input, duration) }
-}
+})
 
 /** The whole sound track as 16 kHz mono, which is what Whisper expects. */
 async function readAudio(input: Input, duration: number) {
@@ -86,8 +94,7 @@ export class CaptionPainter {
   }
 }
 
-export async function exportVideo(media: Media, engine: Engine, report: (done: number) => void) {
-  using input = new Input({ source: new BlobSource(media.file), formats: ALL_FORMATS })
+export const exportVideo = (media: Media, engine: Engine, report: (done: number) => void) => withInput(media.file, async (input) => {
   const target = new BufferTarget()
   const output = new Output({ format: new Mp4OutputFormat(), target })
   const canvas = new OffscreenCanvas(media.width, media.height)
@@ -115,4 +122,4 @@ export async function exportVideo(media: Media, engine: Engine, report: (done: n
   await conversion.execute()
   if (!target.buffer) throw new Error('The export produced no file.')
   return new Blob([target.buffer], { type: 'video/mp4' })
-}
+})
