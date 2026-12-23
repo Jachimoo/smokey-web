@@ -1,6 +1,7 @@
 import { CanvasSink } from 'mediabunny'
 import { getSrt, makeVideo, openFile, transcribe } from './main'
 import { withInput } from './media'
+import { modelCache } from './modelcache'
 
 /**
  * Runs the whole path in the current browser: /?selftest=name.mp4&language=pl&model=fast
@@ -11,6 +12,10 @@ export async function run(params: URLSearchParams) {
   const label = params.get('label') ?? source.replace(/\.\w+$/, '')
   const report: Record<string, unknown> = { source, browser: navigator.userAgent }
   const put = (name: string, body: BodyInit) => fetch(`/__selftest/${name}`, { method: 'PUT', body })
+  if (params.has('storage')) {
+    await put(`${label}-storage.json`, JSON.stringify(await checkStorage(), null, 1))
+    return
+  }
   const errorText = () => document.querySelector('#status.error span')?.textContent ?? 'no result'
   const started = performance.now()
   const seconds = () => Math.round((performance.now() - started) / 1000)
@@ -66,3 +71,30 @@ const describe = (file: Blob) => withInput(file, async (input) => {
     duration: await input.computeDuration(), audio: audio ? await audio.getCodec() : null,
   }
 })
+
+/** /?selftest=x.mp4&storage writes and reads back a file as large as the biggest part of the model. */
+async function checkStorage() {
+  const report: Record<string, unknown> = {}
+  const root = await navigator.storage.getDirectory()
+  try {
+    const files: string[] = []
+    for await (const [name, handle] of await root.getDirectoryHandle('models')) {
+      files.push(`${name.split('%2F').pop()} ${(await (handle as FileSystemFileHandle).getFile()).size}`)
+    }
+    report.files = files
+  } catch (error) {
+    report.files = String(error)
+  }
+  for (const size of [1000, 380_000_000]) {
+    try {
+      await modelCache.put('test', new Response(new Uint8Array(size).fill(7)))
+      const read = await (await modelCache.match('test'))!.arrayBuffer()
+      report[size] = read.byteLength === size && new Uint8Array(read)[size - 1] === 7
+    } catch (error) {
+      report[size] = String(error)
+    }
+  }
+  report.estimate = await navigator.storage.estimate()
+  await (await root.getDirectoryHandle('models')).removeEntry('test').catch(() => {})
+  return report
+}

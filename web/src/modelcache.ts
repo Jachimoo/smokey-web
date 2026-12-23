@@ -9,22 +9,16 @@ export const modelCache = {
   async match(key: RequestInfo | URL) {
     try {
       const file = await (await (await folder()).getFileHandle(name(key))).getFile()
+      if (file.size === 0) return undefined
       return new Response(file, { headers: { 'content-length': String(file.size) } })
     } catch {
       return undefined
     }
   },
 
-  /** The file appears under its name only after a complete write, so an interrupted download leaves nothing behind. */
+  /** The content appears only after a complete write, so an interrupted download leaves an empty file. */
   async put(key: RequestInfo | URL, response: Response) {
-    const handle = await (await folder()).getFileHandle(`${name(key)}.part`, { create: true })
+    const handle = await (await folder()).getFileHandle(name(key), { create: true })
     await response.body!.pipeTo(await handle.createWritable())
-    await handle.move(name(key))
   },
-}
-
-declare global {
-  interface FileSystemFileHandle {
-    move(name: string): Promise<void>
-  }
 }
