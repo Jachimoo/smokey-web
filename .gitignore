@@ -4,3 +4,4 @@ dist/
 .tools/
 web/src/wasm/
 .DS_Store
+.selftest/

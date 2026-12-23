@@ -1,1 +1,21 @@
-{"name":"smokey-web","private":true,"type":"module","version":"0.1.0","dependencies":{"@huggingface/transformers":"^4.3.2","mediabunny":"^1.66.8"},"devDependencies":{"@expo-google-fonts/nunito-sans":"^0.4.2","typescript":"^7.1.2","vite":"^8.4.5"}}
+{
+  "name": "smokey-web",
+  "private": true,
+  "type": "module",
+  "version": "0.1.0",
+  "scripts": {
+    "core": "../build-core.sh",
+    "dev": "npm run core && vite",
+    "check": "tsc --noEmit",
+    "build": "npm run core && npm run check && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
+    "mediabunny": "^1.66.8"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5"
+  }
+}

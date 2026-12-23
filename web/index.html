@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>smokey</title>
+    <link rel="icon" href="/icon.png" />
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header>
+      <img src="/icon.png" alt="" width="28" height="28" />
+      <button id="open">Open video…</button>
+      <span id="name"></span>
+      <label>Language <select id="language"></select></label>
+      <label>Model
+        <select id="model">
+          <option value="accurate">Accurate (565 MB)</option>
+          <option value="balanced">Balanced (410 MB)</option>
+          <option value="fast">Fast, rough (205 MB)</option>
+        </select>
+      </label>
+      <button id="transcribe" class="primary" disabled>Transcribe</button>
+      <button id="srt" disabled>Save SRT</button>
+      <button id="export" disabled>Export MP4</button>
+      <input id="file" type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" hidden />
+    </header>
+    <main>
+      <div id="empty">
+        <h1>Drop a video here</h1>
+        <p>It stays on this computer. Only the speech model is downloaded, once.</p>
+      </div>
+      <div id="stage" hidden>
+        <video id="video" playsinline></video>
+        <canvas id="overlay"></canvas>
+      </div>
+    </main>
+    <div id="status" role="status" hidden><span></span><progress max="1"></progress></div>
+    <section id="controls" hidden>
+      <button id="play" aria-label="Play or pause">▶</button>
+      <span id="time"></span>
+      <span class="hint">Double-click a caption to edit it, drag its edges to change its length</span>
+      <button id="undo" disabled>Undo</button>
+      <button id="remove" disabled>Delete</button>
+      <button id="out" aria-label="Zoom timeline out">−</button>
+      <button id="in" aria-label="Zoom timeline in">+</button>
+    </section>
+    <section id="timeline" hidden></section>
+  </body>
+</html>

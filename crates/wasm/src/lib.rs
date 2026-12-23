@@ -143,3 +143,14 @@ impl Overlay {
         std::mem::take(&mut self.0.pixels)
     }
 }
+
+/// Start and end sample of every piece, one after another.
+#[wasm_bindgen(js_name = speechPieces)]
+pub fn speech_pieces(samples: &[f32], rate: usize) -> Vec<u32> {
+    smokey_core::audio::pieces(samples, rate).into_iter().flat_map(|(from, to)| [from as u32, to as u32]).collect()
+}
+
+#[wasm_bindgen]
+pub fn peaks(samples: &[f32], size: usize) -> Vec<f32> {
+    smokey_core::audio::peaks(samples, size)
+}
