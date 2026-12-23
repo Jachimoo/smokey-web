@@ -1,173 +1,388 @@
-import init, { Engine, peaks, speechPieces } from './wasm/smokey_wasm'
-import { CaptionPainter, exportVideo, open, RATE, type Media } from './media'
+import init, { Engine, fontFiles, peaks, speechPieces } from './wasm/smokey_wasm'
+import { ask, failure, find, showMenu } from './dom'
+import { Editor, type Word } from './editor'
+import { createFile, isProject, pickFiles, VIDEOS, writeText, writeTo, type NewFile } from './files'
+import { chooseLanguage, chosenLanguage, clock, interfaceLanguages, languageName, localize, t } from './i18n'
+import { Canceled, CaptionPainter, exportVideo, open, RATE, type Media } from './media'
+import { StylePanel } from './panel'
+import { Preview } from './preview'
 import { hasWebGPU, recognize, type ModelName, type SpeechResult } from './speech'
-import { PEAKS_PER_SECOND, Timeline, type Caption } from './timeline'
+import { PEAKS_PER_SECOND, Timeline } from './timeline'
 
-const find = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const video = find<HTMLVideoElement>('video')
-const overlay = find<HTMLCanvasElement>('overlay')
-const language = find<HTMLSelectElement>('language')
-const model = find<HTMLSelectElement>('model')
-const status = find('status')
-const progress = status.querySelector('progress')!
 const button = (id: string) => find<HTMLButtonElement>(id)
+const select = (id: string) => find<HTMLSelectElement>(id)
+const input = (id: string) => find<HTMLInputElement>(id)
 
-const codes = ['en', 'pl', 'de', 'fr', 'es', 'it', 'pt', 'uk', 'cs', 'sk', 'ru', 'nl', 'sv']
-const names = new Intl.DisplayNames('en', { type: 'language' })
-language.append(...codes.map((code) => new Option(names.of(code), code)))
-language.value = codes.find((code) => navigator.language.startsWith(code)) ?? 'en'
+/** Languages whose letters the caption fonts have. */
+const spoken = ('bg bs ca cs cy da de el en es et eu fi fr gl hr hu id is it lt lv mk ms nl no pl pt ro ru sk sl sq sr sv tr uk vi').split(' ')
+const models: [ModelName, string, number][] = [['accurate', 'Accurate ({0} MB)', 565], ['balanced', 'Balanced ({0} MB)', 410], ['fast', 'Fast, less exact ({0} MB)', 205]]
 
-const ready = (async () => {
-  const [font] = await Promise.all([fetch('/NunitoSans-Bold.ttf').then((file) => file.arrayBuffer()), init()])
-  const engine = new Engine(new Uint8Array(font))
-  return { engine, painter: new CaptionPainter(engine) }
-})()
-const { engine, painter } = await ready
+localize(document)
+await init()
+const engine = new Engine()
+await Promise.all((fontFiles() as [string, boolean, string][]).map(async ([family, bold, file]) => {
+  const data = new Uint8Array(await (await fetch(`/fonts/${file}`)).arrayBuffer())
+  return { family, bold, data }
+})).then((fonts) => fonts.forEach(({ family, bold, data }) => engine.addFont(family, bold, data)))
 
 let media: Media | null = null
-let captions: Caption[] = []
-let busy = false
+let projectHandle: FileSystemFileHandle | null = null
+let detected: string | null = null
+let job: AbortController | null = null
 
-const timeline = new Timeline(find('timeline'), {
-  seek(time) {
-    video.currentTime = time
-  },
-  edit: (index, text) => change(() => engine.setText(index, text)),
-  moveEdge: (index, isStart, time) => change(() => engine.moveEdge(index, isStart, time)),
-})
-
-function change(action: () => void) {
-  if (busy) return
-  action()
-  refresh()
-}
-
-function refresh() {
-  captions = engine.captions()
-  timeline.update(captions)
+const painter = new CaptionPainter(engine)
+const editor = new Editor(engine, {
+  get time() { return video.currentTime },
+  seek: (time) => { video.currentTime = time },
+  pause: () => video.pause(),
+}, () => {
   painter.reset()
-  draw()
+  timeline.redraw()
+  panel.update()
   updateButtons()
-}
+})
+const preview = new Preview(find('view'), editor, painter, stepZoom)
+const { video } = preview
+const panel = new StylePanel(find('panel'), editor)
+const timeline = new Timeline(find('timeline'), editor, (time) => { video.currentTime = time }, showScale)
+
+// State of the window
 
 function updateButtons() {
-  button('open').disabled = busy
-  button('transcribe').disabled = busy || !media?.audio
-  for (const id of ['srt', 'export', 'undo', 'remove']) button(id).disabled = busy || captions.length === 0
-  button('undo').disabled = busy || !media
+  const isBusy = job !== null
+  const isEmpty = editor.captions.length === 0
+  const disable = (id: string, isDisabled: boolean) => { button(id).disabled = isDisabled }
+  for (const id of ['open', 'choose']) disable(id, isBusy)
+  disable('save', isBusy || !media)
+  disable('transcribe', isBusy || !media?.audio)
+  disable('export', isBusy || isEmpty)
+  disable('add', isBusy || !media || !engine.canInsert(video.currentTime))
+  disable('cut', isBusy || !editor.canCut)
+  disable('merge', isBusy || !editor.canMerge)
+  disable('remove', isBusy || editor.selected === null)
+  disable('split', isBusy || isEmpty)
+  disable('undo', isBusy || !engine.canUndo)
+  disable('redo', isBusy || !engine.canRedo)
+  find('panel').inert = isBusy
+  find('hint').hidden = isBusy || !isEmpty
+  document.title = media ? `${engine.isDirty ? '• ' : ''}${media.file.name} – smokey` : 'smokey'
 }
 
-function draw() {
-  if (!painter.prepare(video.currentTime)) return
-  const context = overlay.getContext('2d')!
-  context.clearRect(0, 0, overlay.width, overlay.height)
-  painter.draw(context)
-}
-
-function say(text: string, done?: number, isError = false) {
+function say(text: string, options: { done?: number; isError?: boolean } = {}) {
+  const status = find('status')
   status.hidden = !text
-  status.classList.toggle('error', isError)
+  status.classList.toggle('error', options.isError ?? false)
   status.querySelector('span')!.textContent = text
-  progress.hidden = done === undefined
-  progress.value = done ?? 0
+  const progress = status.querySelector('progress')!
+  progress.hidden = options.done === undefined
+  progress.value = options.done ?? 0
+  button('cancel').hidden = job === null
+  button('dismiss').hidden = job !== null
 }
 
-async function work<T>(action: () => Promise<T>) {
-  if (busy) return
-  busy = true
+/** One long task at a time. Captions cannot change while it runs. */
+async function work<T>(action: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+  if (job) return undefined
+  timeline.endEditing()
+  job = new AbortController()
+  editor.isLocked = true
   updateButtons()
+  let message: [string, { isError?: boolean }?] | null = null
   try {
-    return await action()
+    return await action(job.signal)
   } catch (error) {
-    console.error(error)
-    say(error instanceof Error ? error.message : String(error), undefined, true)
+    message = error instanceof Canceled ? [''] : [failure(error), { isError: true }]
+    if (!(error instanceof Canceled)) console.error(error)
+    return undefined
   } finally {
-    busy = false
+    job = null
+    editor.isLocked = false
+    if (message) say(...message)
+    else if (find('status').querySelector('progress')!.hidden === false) say('')
+    button('cancel').hidden = true
+    button('dismiss').hidden = false
     updateButtons()
   }
 }
 
-export const openFile = (file: File) => work(async () => {
-  say(`Reading ${file.name}…`)
+// Files
+
+async function confirmDiscard() {
+  if (!media || !engine.isDirty) return true
+  const answer = await ask(t('Your captions have unsaved changes'), t('If you don’t save the project, the changes will be lost.'),
+    [t('Save Project'), t('Don’t Save'), t('Cancel')])
+  return answer === 1 || (answer === 0 && (await saveProject()))
+}
+
+export const openVideo = (file: File) => work(async () => {
+  say(t('Opening video…'))
   const next = await open(file)
+  media?.input.dispose()
   URL.revokeObjectURL(video.src)
-  video.src = URL.createObjectURL(file)
   media = next
+  projectHandle = null
+  detected = null
+  editor.selected = editor.word = null
   engine.openVideo(next.width, next.height, next.duration)
-  overlay.width = next.width
-  overlay.height = next.height
-  find('stage').style.setProperty('--ratio', String(next.width / next.height))
-  find('name').textContent = file.name
   find('empty').hidden = true
-  for (const id of ['stage', 'controls', 'timeline']) find(id).hidden = false
-  timeline.open(next.duration, next.audio ? peaks(next.audio, RATE / PEAKS_PER_SECOND) : new Float32Array())
-  refresh()
-  if (!next.audio) say('This video has no sound smokey can read, so there is nothing to transcribe.', undefined, true)
-  else say(next.hdr ? 'This is an HDR video. This prototype exports it in standard range, so colors will change.' : '')
+  for (const id of ['view', 'panel', 'controls', 'timeline']) find(id).hidden = false
+  preview.open(URL.createObjectURL(file), next.width, next.height)
+  timeline.open(next.duration, next.audio ? peaks(next.audio, RATE / PEAKS_PER_SECOND) as Float32Array<ArrayBuffer> : new Float32Array(),
+    next.video, next.width / next.height)
+  find('name').textContent = file.name
+  editor.refresh()
+  if (!next.audio) say(t('This video has no audio track, so there is nothing to transcribe.'), { isError: true })
+  else say(next.hdr ? t('This is an HDR video. It will be exported in standard range, so its colors can change a little.') : '')
   return next
 })
 
-export const transcribe = () => work(async (): Promise<SpeechResult> => {
+export async function openProject(file: File, videos: File[] = []) {
+  const text = await file.text()
+  let info: { videoName: string; language?: string }
+  try {
+    info = Engine.projectInfo(text)
+  } catch (error) {
+    const isNewer = error instanceof Error && error.message === 'newer'
+    return say(t(isNewer ? 'This project was saved by a newer version of smokey.' : '“{0}” is not a valid project.', file.name), { isError: true })
+  }
+  let source: File | undefined = videos[0] ?? (media?.file.name === info.videoName ? media.file : undefined)
+  if (!source) {
+    const answer = await ask(t('This project needs the video “{0}”', info.videoName), t('Show where it is on this computer.'), [t('Choose File…'), t('Cancel')])
+    if (answer === 0) [source] = await pickFiles(VIDEOS)
+  }
+  if (!source || !(await openVideo(source))) return
+  engine.openProject(text)
+  if (info.language && spoken.includes(info.language)) select('language').value = info.language
+  showOptions()
+  editor.refresh()
+}
+
+async function openFiles(files: File[]) {
+  if (job || files.length === 0 || !(await confirmDiscard())) return
+  const project = files.find(isProject)
+  const videos = files.filter((file) => !isProject(file))
+  if (project) await openProject(project, videos)
+  else await openVideo(videos[0]!)
+}
+
+const baseName = () => media!.file.name.replace(/\.[^.]+$/, '')
+const saySaved = (file: NewFile) => say(t('Saved “{0}”', file.name))
+
+async function saveProject(asNew = false) {
+  if (!media || job) return false
+  timeline.endEditing()
+  try {
+    const file = projectHandle && !asNew
+      ? await writeTo(projectHandle)
+      : await createFile(`${baseName()}.json`, 'json', (handle) => { projectHandle = handle })
+    if (!file) return false
+    await writeText(file, engine.save(media.file.name, select('language').value || undefined, () => crypto.randomUUID().toUpperCase()))
+    engine.markSaved()
+    updateButtons()
+    saySaved(file)
+    return true
+  } catch (error) {
+    say(t('Could not save the project: {0}', failure(error)), { isError: true })
+    return false
+  }
+}
+
+async function saveSrt() {
+  if (!media || job || editor.captions.length === 0) return
+  timeline.endEditing()
+  try {
+    const file = await createFile(`${baseName()}.srt`, 'srt')
+    if (!file) return
+    await writeText(file, engine.srt())
+    saySaved(file)
+  } catch (error) {
+    say(t('Could not save the captions: {0}', failure(error)), { isError: true })
+  }
+}
+
+async function saveVideo() {
+  if (!media || job || editor.captions.length === 0) return
+  try {
+    const file = await createFile(`${baseName()} ${t('captions')}.mp4`, 'mp4')
+    if (file) await makeVideo(file)
+  } catch (error) {
+    say(t('Export failed: {0}', failure(error)), { isError: true })
+  }
+}
+
+export async function makeVideo(file: NewFile) {
+  const isDone = await work(async (signal) => {
+    video.pause()
+    say(t('Exporting video'), { done: 0 })
+    try {
+      await media!.file.slice(0, 1).arrayBuffer().catch(() => {
+        throw new Error(t('Choose another name. The export cannot overwrite the original video.'))
+      })
+      await exportVideo(media!, engine, file.stream, signal, (done) => say(t('Exporting video'), { done }))
+      await file.finish()
+      return true
+    } catch (error) {
+      await file.discard()
+      throw error instanceof Canceled ? error : new Error(t('Export failed: {0}', failure(error)))
+    }
+  })
+  if (isDone) saySaved(file)
+  return isDone
+}
+
+// Speech
+
+export const transcribe = () => work(async (signal): Promise<SpeechResult> => {
   const audio = media!.audio!
-  if (!(await hasWebGPU())) throw new Error('Speech recognition needs WebGPU, which this browser does not offer.')
+  if (!(await hasWebGPU())) throw new Error(t('Speech recognition needs WebGPU, which this browser does not offer.'))
   const pieces = speechPieces(audio, RATE)
-  if (pieces.length === 0) throw new Error('This video is silent.')
-  say('Loading the speech model…')
+  if (pieces.length === 0) throw new Error(t('No speech was found in this video.'))
+  say(t('Loading the speech model…'))
   navigator.storage.persist?.().catch(() => {})
   const result = await recognize(
-    { audio, pieces, language: language.value, model: model.value as ModelName },
+    { audio, pieces, language: select('language').value || detected, model: select('model').value as ModelName }, signal,
     (event) => {
-      if (event.type === 'model') {
-        const size = (bytes: number) => Math.round(bytes / 1e6)
-        say(`Loading the speech model… ${size(event.loaded)} of ${size(event.total)} MB`, event.loaded / event.total)
-      } else if (event.type === 'progress') say('Recognizing speech…', event.done)
+      const size = (bytes: number) => Math.round(bytes / 1e6)
+      if (event.type === 'model') say(t('Loading the speech model… {0} of {1} MB', size(event.loaded), size(event.total)), { done: event.loaded / event.total })
+      else if (event.type === 'detecting') say(t('Detecting language…'))
+      else if (event.type === 'progress') say(t('Transcribing'), { done: event.done })
     })
+  if (!spoken.includes(result.language)) {
+    throw new Error(t('This video seems to be in {0}, whose letters smokey cannot draw yet. If that is wrong, choose the language yourself.', languageName(result.language)))
+  }
+  if (!select('language').value) detected = result.language
+  fillSelects()
+  if (result.words.length === 0) throw new Error(t('No speech was found in this video.'))
+  editor.selected = editor.word = null
   engine.setWords(result.words)
-  refresh()
-  if (captions.length === 0) throw new Error('No speech was found. Check the language and try again.')
+  editor.refresh()
   say('')
   return result
 })
 
-export const makeVideo = () => work(async () => {
+/** For the self-test: captions without the speech model. */
+export function setWords(words: Word[]) {
+  engine.setWords(words)
+  editor.refresh()
+}
+
+export { editor, engine, timeline }
+
+// Controls
+
+function stepZoom(step: number) {
+  const levels = Preview.zoomLevels
+  const shown = preview.shownZoom
+  const next = step > 0 ? levels.find((level) => level > shown * 1.01) : levels.findLast((level) => level < shown * 0.99)
+  if (next !== undefined) setZoom(next)
+}
+
+function setZoom(zoom: number | null) {
+  select('zoom').value = zoom === null ? '' : String(zoom)
+  preview.setZoom(zoom)
+}
+
+const [lowest, highest] = Timeline.range.map(Math.log2) as [number, number]
+function showScale() {
+  input('scale').valueAsNumber = (Math.log2(timeline.scale) - lowest) / (highest - lowest)
+}
+
+function showOptions() {
+  const options = engine.options() as { maxWords: number; maxLines: number }
+  input('words').valueAsNumber = options.maxWords
+  input('lines').valueAsNumber = options.maxLines
+}
+
+/** Selects are filled again after a change of the interface language, and keep their values. */
+function fillSelects() {
+  const fill = (id: string, options: [string, string][], fallback: string) => {
+    const item = select(id)
+    const value = item.options.length ? item.value : fallback
+    item.replaceChildren(...options.map(([value, label]) => new Option(label, value)))
+    item.value = value
+    if (item.selectedIndex < 0) item.selectedIndex = 0
+  }
+  const languages = spoken.map((code): [string, string] => [code, languageName(code)]).sort((a, b) => a[1].localeCompare(b[1]))
+  const automatic = detected ? `${t('Detect language')} (${languageName(detected)})` : t('Detect language')
+  fill('language', [['', automatic], ...languages], localStorage.getItem('language') ?? '')
+  fill('model', models.map(([name, label, size]) => [name, t(label, size)]), localStorage.getItem('model') ?? 'accurate')
+  fill('zoom', [['', t('Fit')], ...Preview.zoomLevels.map((level): [string, string] => [String(level), `${level * 100}%`])], '')
+  const own = (code: string) => new Intl.DisplayNames(code, { type: 'language' }).of(code)!
+  fill('interface', [['', t('Same as system')], ...interfaceLanguages.map((code): [string, string] => [code, own(code)])], chosenLanguage())
+}
+
+fillSelects()
+showOptions()
+showScale()
+
+for (const id of ['language', 'model']) select(id).onchange = () => localStorage.setItem(id, select(id).value)
+select('zoom').onchange = () => setZoom(select('zoom').value ? Number(select('zoom').value) : null)
+select('interface').onchange = () => {
+  chooseLanguage(select('interface').value)
+  localize(document)
+  fillSelects()
+  panel.build()
+  timeline.redraw()
+}
+input('scale').oninput = () => timeline.zoom(2 ** (lowest + input('scale').valueAsNumber * (highest - lowest)))
+
+const chooseFiles = async () => openFiles(await pickFiles(`${VIDEOS},.json`, true))
+const togglePlay = () => (video.paused ? video.play() : video.pause())
+const step = (frames: number) => {
   video.pause()
-  say('Exporting…', 0)
-  const blob = await exportVideo(media!, engine, (done) => say('Exporting…', done))
-  say('')
-  return blob
+  video.currentTime = Math.min(Math.max(video.currentTime + frames / media!.frameRate, 0), media!.duration)
+}
+
+const click = (id: string, action: () => unknown) => { button(id).onclick = () => { action() } }
+click('open', chooseFiles)
+click('choose', chooseFiles)
+click('save', () => saveProject())
+click('transcribe', transcribe)
+click('cancel', () => job?.abort())
+click('dismiss', () => say(''))
+click('play', togglePlay)
+click('add', () => timeline.add(video.currentTime))
+click('cut', () => editor.cut())
+click('merge', () => editor.merge())
+click('remove', () => editor.remove())
+click('undo', () => editor.undo())
+click('redo', () => editor.redo())
+click('export', () => {
+  const { left, bottom } = button('export').getBoundingClientRect()
+  showMenu([
+    { label: t('MP4 Video with Captions…'), run: saveVideo },
+    { label: t('SRT File…'), run: saveSrt },
+    { label: t('Save Project As…'), run: () => saveProject(true) },
+  ], left, bottom + 4)
 })
 
-export const getSrt = () => engine.srt()
-
-function save(blob: Blob, extension: string) {
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(blob)
-  link.download = `${media!.file.name.replace(/\.[^.]+$/, '')} captions.${extension}`
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+const splitting = find('splitting')
+splitting.addEventListener('toggle', (event) => {
+  if (event.newState !== 'open') return
+  const { left, top } = button('split').getBoundingClientRect()
+  splitting.style.left = `${Math.min(left, innerWidth - splitting.offsetWidth - 8)}px`
+  splitting.style.top = `${top - splitting.offsetHeight - 8}px`
+})
+splitting.onsubmit = (event) => {
+  event.preventDefault()
+  engine.setOptions(input('words').valueAsNumber, input('lines').valueAsNumber)
+  splitting.hidePopover()
+  editor.splitAgain()
 }
 
-const remove = () => timeline.selected !== null && change(() => engine.remove(timeline.selected!))
-const undo = () => change(() => engine.undo())
-const togglePlay = () => (video.paused ? video.play() : video.pause())
-
-button('open').onclick = find('empty').onclick = () => find('file').click()
-find<HTMLInputElement>('file').onchange = ({ target }) => {
-  const input = target as HTMLInputElement
-  if (input.files?.[0]) openFile(input.files[0])
-  input.value = ''
-}
-button('transcribe').onclick = () => transcribe()
-button('export').onclick = async () => {
-  const blob = await makeVideo()
-  if (blob) save(blob, 'mp4')
-}
-button('srt').onclick = () => save(new Blob([getSrt()], { type: 'application/x-subrip' }), 'srt')
-button('play').onclick = togglePlay
-button('undo').onclick = undo
-button('remove').onclick = remove
-button('in').onclick = () => timeline.zoomBy(1.4)
-button('out').onclick = () => timeline.zoomBy(1 / 1.4)
+// Buttons and sliders do not keep the focus after a click, so the shortcuts work right away.
+let isPointer = false
+document.addEventListener('pointerdown', () => { isPointer = true }, true)
+document.addEventListener('keydown', () => { isPointer = false }, true)
+document.addEventListener('mousedown', (event) => {
+  if (!(event.target as Element).closest('button') || (event.target as Element).closest('dialog')) return
+  timeline.endEditing()
+  event.preventDefault()
+})
+document.addEventListener('change', (event) => {
+  const target = event.target as HTMLElement
+  if (isPointer && target.matches('select, input[type=range], input[type=checkbox]')) target.blur()
+})
 
 document.addEventListener('dragover', (event) => {
   event.preventDefault()
@@ -179,31 +394,70 @@ document.addEventListener('dragleave', (event) => {
 document.addEventListener('drop', (event) => {
   event.preventDefault()
   document.body.classList.remove('over')
-  const file = event.dataTransfer?.files[0]
-  if (file) openFile(file)
+  openFiles([...event.dataTransfer?.files ?? []])
 })
-document.addEventListener('keydown', (event) => {
-  if (!media || (event.target as HTMLElement).matches('input, select')) return
-  if (event.key === ' ' && !(event.target as HTMLElement).matches('header button')) togglePlay()
-  else if (event.key === 'Backspace' || event.key === 'Delete') remove()
-  else if (event.key === 'z' && (event.metaKey || event.ctrlKey)) undo()
-  else return
-  event.preventDefault()
-})
+addEventListener('beforeunload', (event) => { if (media && engine.isDirty) event.preventDefault() })
 
-function clock(time: number) {
-  return `${Math.floor(time / 60)}:${(time % 60).toFixed(1).padStart(4, '0')}`
+const plainKeys: Record<string, () => void> = {
+  ' ': togglePlay,
+  ArrowLeft: () => step(-1),
+  ArrowRight: () => step(1),
+  ArrowUp: () => { editor.selectNeighbor(-1); timeline.reveal() },
+  ArrowDown: () => { editor.selectNeighbor(1); timeline.reveal() },
+  Escape: () => editor.select(null),
+  Backspace: () => editor.remove(),
+  Delete: () => editor.remove(),
+  Enter: () => { if (editor.selected !== null) timeline.edit(editor.selected, editor.word) },
+  b: () => editor.cut(),
+  n: () => timeline.add(video.currentTime),
+  j: () => editor.merge(),
+  '[': () => editor.setEdge(true),
+  ']': () => editor.setEdge(false),
+  '+': () => stepZoom(1),
+  '=': () => stepZoom(1),
+  '-': () => stepZoom(-1),
+  0: () => setZoom(null),
 }
+const commandKeys: Record<string, (isShift: boolean) => void> = {
+  z: (isShift) => (isShift ? editor.redo() : editor.undo()),
+  y: () => editor.redo(),
+  s: (isShift) => saveProject(isShift),
+  o: chooseFiles,
+  e: (isShift) => (isShift ? saveSrt() : saveVideo()),
+}
+document.addEventListener('keydown', (event) => {
+  const target = event.target as HTMLElement
+  const isCommand = event.metaKey || event.ctrlKey
+  if (event.altKey || document.querySelector('dialog[open]')) return
+  if (!isCommand && target.matches('input, select, textarea')) return
+  if (!isCommand && target.matches('button') && [' ', 'Enter'].includes(event.key)) return
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+  if (!media && !(isCommand && key === 'o')) return
+  const command = isCommand ? commandKeys[key] : undefined
+  const plain = isCommand ? undefined : plainKeys[key]
+  if (!command && !plain) return
+  event.preventDefault()
+  if (command) command(event.shiftKey)
+  else if (!event.repeat || key.startsWith('Arrow')) plain!()
+})
 
+let wasPaused = true
+let shownTime = -1
 function tick() {
   if (media) {
-    draw()
-    timeline.setTime(video.currentTime, !video.paused)
-    button('play').textContent = video.paused ? '▶' : '❚❚'
-    find('time').textContent = `${clock(video.currentTime)} / ${clock(media.duration)}`
+    preview.draw()
+    const { currentTime, paused } = video
+    timeline.setTime(currentTime, !paused)
+    if (currentTime !== shownTime || paused !== wasPaused) {
+      find('time').textContent = `${clock(currentTime)} / ${clock(media.duration)}`
+      if (paused !== wasPaused) button('play').textContent = paused ? '▶' : '❚❚'
+      if (paused) updateButtons()
+      ;[shownTime, wasPaused] = [currentTime, paused]
+    }
   }
   requestAnimationFrame(tick)
 }
+updateButtons()
 tick()
 
 if (import.meta.env.DEV && location.search.startsWith('?selftest')) {

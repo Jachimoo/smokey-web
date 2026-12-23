@@ -11,41 +11,53 @@
   <body>
     <header>
       <img src="/icon.png" alt="" width="28" height="28" />
-      <button id="open">Open video…</button>
+      <button id="open" data-t="Open" data-title="Open a video or project"></button>
+      <button id="save" data-t="Save Project" disabled></button>
       <span id="name"></span>
-      <label>Language <select id="language"></select></label>
-      <label>Model
-        <select id="model">
-          <option value="accurate">Accurate (565 MB)</option>
-          <option value="balanced">Balanced (410 MB)</option>
-          <option value="fast">Fast, rough (205 MB)</option>
-        </select>
-      </label>
-      <button id="transcribe" class="primary" disabled>Transcribe</button>
-      <button id="srt" disabled>Save SRT</button>
-      <button id="export" disabled>Export MP4</button>
-      <input id="file" type="file" accept="video/*,.mp4,.mov,.m4v,.webm,.mkv" hidden />
+      <label><span data-t="Spoken language"></span> <select id="language"></select></label>
+      <label><span data-t="Speech model"></span> <select id="model"></select></label>
+      <button id="transcribe" class="primary" data-t="Transcribe" data-title="Recognize speech and create captions" disabled></button>
+      <button id="export" aria-haspopup="menu" data-t="Export" disabled></button>
+      <select id="interface" data-title="Interface language"></select>
     </header>
     <main>
       <div id="empty">
-        <h1>Drop a video here</h1>
-        <p>It stays on this computer. Only the speech model is downloaded, once.</p>
+        <img src="/icon.png" alt="" width="96" height="96" />
+        <h1 data-t="Drop a video here"></h1>
+        <p data-t="It stays on this computer. Only the speech model is downloaded, once."></p>
+        <button id="choose" data-t="Choose File…"></button>
       </div>
-      <div id="stage" hidden>
-        <video id="video" playsinline></video>
-        <canvas id="overlay"></canvas>
-      </div>
+      <div id="view" hidden></div>
+      <aside id="panel" hidden></aside>
     </main>
-    <div id="status" role="status" hidden><span></span><progress max="1"></progress></div>
+    <div id="status" role="status" hidden>
+      <span></span><progress max="1"></progress>
+      <button id="cancel" data-t="Cancel"></button>
+      <button id="dismiss" data-t="Close"></button>
+    </div>
     <section id="controls" hidden>
-      <button id="play" aria-label="Play or pause">▶</button>
+      <button id="play" class="icon" data-title="Play or pause (space)">▶</button>
       <span id="time"></span>
-      <span class="hint">Double-click a caption to edit it, drag its edges to change its length</span>
-      <button id="undo" disabled>Undo</button>
-      <button id="remove" disabled>Delete</button>
-      <button id="out" aria-label="Zoom timeline out">−</button>
-      <button id="in" aria-label="Zoom timeline in">+</button>
+      <select id="zoom" data-title="Preview size. At 100% one pixel of the video is one pixel of the screen."></select>
+      <div class="tools">
+        <button id="add" data-t="Add" data-title="Add a caption at the playhead (N)"></button>
+        <button id="cut" data-t="Cut" data-title="Cut the caption at the playhead (B)"></button>
+        <button id="merge" data-t="Merge" data-title="Merge the selected caption with the next one (J)"></button>
+        <button id="remove" data-t="Delete" data-title="Delete the selected word or caption (⌫)"></button>
+        <button id="split" data-t="Split…" data-title="How many words and lines one caption can have" popovertarget="splitting"></button>
+        <button id="undo" data-t="Undo"></button>
+        <button id="redo" data-t="Redo"></button>
+      </div>
+      <input id="scale" type="range" min="0" max="1" step="any" data-title="Timeline zoom. You can also pinch on the trackpad." />
     </section>
-    <section id="timeline" hidden></section>
+    <section id="timeline" hidden>
+      <p id="hint"><span data-t="No captions yet. Create them from speech, or double-click here to write your own."></span></p>
+    </section>
+    <form id="splitting" popover>
+      <label class="field"><span data-t="Words per caption"></span><input id="words" type="number" min="1" max="12" /></label>
+      <label class="field"><span data-t="Lines per caption"></span><input id="lines" type="number" min="1" max="3" /></label>
+      <button class="primary" data-t="Split All Again"></button>
+      <p class="note" data-t="Your text edits and styles stay."></p>
+    </form>
   </body>
 </html>

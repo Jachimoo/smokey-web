@@ -48,7 +48,7 @@ mod tests {
         assert_eq!(timestamp(3661.0005), "01:01:01,001");
         assert_eq!(timestamp(-1.0), "00:00:00,000");
         let words = "Bardzo długi napis który na pewno nie zmieści się w jednym wierszu".split(' ');
-        let caption = Caption { start: 0.0, end: 2.0, words: words.map(|t| Word::new(t, 0.0, 1.0)).collect() };
+        let caption = Caption::new(0.0, 2.0, words.map(|t| Word::new(t, 0.0, 1.0)).collect());
         let text = format(&[caption]);
         assert_eq!(text.lines().count(), 4);
         assert!(text.lines().all(|line| line.chars().count() <= MAX_LINE));

@@ -1,15 +1,29 @@
 use serde::{Deserialize, Serialize};
 
+use crate::style::{HighlightMode, Rgba, Style};
+
+/// The highlight of one word. Overrides the style.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WordHighlight {
+    pub mode: HighlightMode,
+    pub color: Rgba,
+    /// Visible for the whole caption, not only while the word is spoken.
+    pub is_permanent: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Word {
     pub text: String,
     pub start: f64,
     pub end: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<WordHighlight>,
 }
 
 impl Word {
     pub fn new(text: impl Into<String>, start: f64, end: f64) -> Self {
-        Self { text: text.into(), start, end }
+        Self { text: text.into(), start, end, highlight: None }
     }
 }
 
@@ -18,9 +32,16 @@ pub struct Caption {
     pub start: f64,
     pub end: f64,
     pub words: Vec<Word>,
+    /// The caption's own style. Overrides the video's style.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<Style>,
 }
 
 impl Caption {
+    pub fn new(start: f64, end: f64, words: Vec<Word>) -> Self {
+        Self { start, end, words, style: None }
+    }
+
     pub fn text(&self) -> String {
         join(&self.words)
     }
@@ -35,6 +56,13 @@ impl Caption {
             return None;
         }
         Some(self.words.iter().rposition(|word| word.start <= time).unwrap_or(0))
+    }
+
+    /// The first word starts together with the caption, and the last one ends with it.
+    pub fn window(&self, index: usize) -> (f64, f64) {
+        let from = if index == 0 { self.start } else { self.words[index].start.max(self.start).min(self.end) };
+        let to = self.words.get(index + 1).map_or(self.end, |next| next.start);
+        (from, to.min(self.end).max(from))
     }
 }
 

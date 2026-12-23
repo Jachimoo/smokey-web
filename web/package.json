@@ -6,7 +6,7 @@
   "scripts": {
     "core": "../build-core.sh",
     "dev": "npm run core && vite",
-    "check": "tsc --noEmit",
+    "check": "tsc --noEmit && node check-locales.mjs",
     "build": "npm run core && npm run check && vite build",
     "preview": "vite preview"
   },

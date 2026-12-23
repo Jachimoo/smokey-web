@@ -7,6 +7,8 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
+js-sys = "0.3"
+serde = "1"
 serde-wasm-bindgen = "0.6"
 smokey-core = { path = "../core" }
 wasm-bindgen = "=0.2.130"

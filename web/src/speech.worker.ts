@@ -1,7 +1,8 @@
-import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers'
+import { env, pipeline, Tensor, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers'
 import runtime from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url'
 import { modelCache } from './modelcache'
-import type { ModelName, SpeechEvent, SpeechRequest, Word } from './speech'
+import type { Word } from './editor'
+import type { ModelName, SpeechEvent, SpeechRequest } from './speech'
 
 env.allowLocalModels = false
 env.useCustomCache = true
@@ -36,11 +37,33 @@ async function load(name: ModelName) {
   return loaded.run
 }
 
-async function transcribe({ audio, pieces, language, model }: SpeechRequest) {
+/** Asks for the first word of the transcript, which in Whisper is the language, in up to three places. */
+async function detect(run: AutomaticSpeechRecognitionPipeline, audio: Float32Array, pieces: Uint32Array) {
+  const config = run.model.generation_config as unknown as { decoder_start_token_id: number; lang_to_id: Record<string, number> }
+  const languages = Object.entries(config.lang_to_id)
+  const totals = new Map<string, number>()
+  const count = pieces.length / 2
+  for (const index of new Set([0, Math.floor(count / 2), count - 1])) {
+    const inputs = await run.processor(audio.subarray(pieces[index * 2]!, pieces[index * 2 + 1]!))
+    const start = new Tensor('int64', [BigInt(config.decoder_start_token_id)], [1, 1])
+    const { logits } = await run.model({ ...inputs, decoder_input_ids: start })
+    const scores = (await logits.to('float32')).data as Float32Array
+    const top = Math.max(...languages.map(([, id]) => scores[id]!))
+    const weights = languages.map(([token, id]) => [token, Math.exp(scores[id]! - top)] as const)
+    const sum = weights.reduce((sum, [, weight]) => sum + weight, 0)
+    for (const [token, weight] of weights) totals.set(token, (totals.get(token) ?? 0) + weight / sum)
+  }
+  const [best] = [...totals].reduce((a, b) => (b[1] > a[1] ? b : a))
+  return best.replace(/\W/g, '')
+}
+
+async function transcribe({ audio, pieces, language: wanted, model }: SpeechRequest) {
   let clock = performance.now()
   const lap = () => -clock + (clock = performance.now())
   const run = await load(model)
   const loadTime = lap()
+  if (!wanted) send({ type: 'detecting' })
+  const language = wanted ?? await detect(run, audio, pieces)
   const words: Word[] = []
   for (let index = 0; index < pieces.length; index += 2) {
     const [from, to] = [pieces[index]!, pieces[index + 1]!]
@@ -51,7 +74,7 @@ async function transcribe({ audio, pieces, language, model }: SpeechRequest) {
       words.push({ text, start, end: timestamp[1] === null ? start : timestamp[1] + from / 16000 })
     }
   }
-  send({ type: 'done', words, loadTime, speechTime: lap() })
+  send({ type: 'done', words, language, loadTime, speechTime: lap() })
 }
 
 self.onmessage = (event: MessageEvent<SpeechRequest>) => {

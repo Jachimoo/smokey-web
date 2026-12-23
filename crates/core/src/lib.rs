@@ -1,6 +1,9 @@
 pub mod audio;
 pub mod caption;
+pub mod document;
 pub mod edit;
+pub mod fonts;
 pub mod render;
 pub mod segment;
 pub mod srt;
+pub mod style;

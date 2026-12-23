@@ -1,11 +1,15 @@
+use serde::{Deserialize, Serialize};
+
 use crate::caption::{Caption, Word};
 
 pub const TAIL_HOLD: f64 = 0.3;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Options {
     pub max_words: usize,
     pub max_lines: usize,
+    #[serde(rename = "pauseThreshold")]
     pub pause: f64,
 }
 
@@ -26,7 +30,7 @@ pub fn segment(words: &[Word], options: Options, line_count: impl Fn(&[Word]) ->
             let (start, last) = (group[0].start, group[group.len() - 1].end);
             let next = groups.get(index + 1).map_or(f64::INFINITY, |group| group[0].start);
             let end = (last.max(start + 0.2) + TAIL_HOLD).min(next.max(last));
-            Caption { start, end, words: group.to_vec() }
+            Caption::new(start, end, group.to_vec())
         })
         .collect()
 }

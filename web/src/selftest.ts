@@ -1,5 +1,6 @@
 import { CanvasSink } from 'mediabunny'
-import { getSrt, makeVideo, openFile, transcribe } from './main'
+import { temporaryFile } from './files'
+import { engine, makeVideo, openVideo, transcribe } from './main'
 import { withInput } from './media'
 import { modelCache } from './modelcache'
 
@@ -33,22 +34,25 @@ export async function run(params: URLSearchParams) {
     const blob = await (await fetch(`/__selftest/${source}`)).blob()
     let clock = performance.now()
     const lap = () => Math.round(-clock + (clock = performance.now()))
-    const media = await openFile(new File([blob], source))
+    const media = await openVideo(new File([blob], source))
     if (!media) throw new Error(errorText())
     Object.assign(report, { openMs: lap(), width: media.width, height: media.height, duration: media.duration, hdr: media.hdr })
 
+    const preset = params.get('preset')
+    if (preset) engine.applyPreset(undefined, Number(preset))
     const speech = await transcribe()
     if (!speech) throw new Error(errorText())
     Object.assign(report, {
-      loadMs: Math.round(speech.loadTime), speechMs: Math.round(speech.speechTime),
+      language: speech.language, loadMs: Math.round(speech.loadTime), speechMs: Math.round(speech.speechTime),
       text: speech.words.map((word) => word.text.trim()).join(' '), words: speech.words,
     })
-    await put(`${label}.srt`, getSrt())
+    await put(`${label}.srt`, engine.srt())
 
     if (params.get('export') !== 'no') {
       lap()
-      const result = await makeVideo()
-      if (!result) throw new Error(errorText())
+      const file = { ...await temporaryFile('selftest.mp4'), finish: async () => {} }
+      if (!(await makeVideo(file))) throw new Error(errorText())
+      const result = await file.read()
       Object.assign(report, { exportMs: lap(), exportBytes: result.size, output: await describe(result) })
       await put(`${label}.mp4`, result)
     }

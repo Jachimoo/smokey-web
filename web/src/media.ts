@@ -1,14 +1,25 @@
 import {
-  ALL_FORMATS, AudioBufferSink, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output, QUALITY_HIGH,
+  ALL_FORMATS, AudioBufferSink, BlobSource, Conversion, Input, Mp4OutputFormat, Output, QUALITY_HIGH, StreamTarget,
+  type InputVideoTrack,
 } from 'mediabunny'
-import type { Engine } from './wasm/smokey_wasm'
+import { t } from './i18n'
+import type { Engine, Overlay } from './wasm/smokey_wasm'
 
 export const RATE = 16000
 
-export type Media = { file: File; width: number; height: number; duration: number; hdr: boolean; audio: Float32Array | null }
+export type Media = {
+  file: File; input: Input; video: InputVideoTrack
+  width: number; height: number; duration: number; frameRate: number; hdr: boolean
+  audio: Float32Array<ArrayBuffer> | null
+}
+
+/** Someone pressed Cancel, so there is nothing to report. */
+export class Canceled extends Error {}
+
+const read = (file: Blob) => new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
 
 export async function withInput<T>(file: Blob, action: (input: Input) => Promise<T>) {
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
+  const input = read(file)
   try {
     return await action(input)
   } finally {
@@ -16,16 +27,25 @@ export async function withInput<T>(file: Blob, action: (input: Input) => Promise
   }
 }
 
-export const open = (file: File) => withInput(file, async (input): Promise<Media> => {
-  if (!(await input.canRead())) throw new Error('This file is not a video smokey can read. Try an MP4 or MOV file.')
-  const video = await input.getPrimaryVideoTrack()
-  if (!video) throw new Error('This file has no video track.')
-  if (!(await video.canDecode())) throw new Error('This browser cannot decode the video in this file.')
-  const [width, height, duration, hdr] = await Promise.all([
-    video.getDisplayWidth(), video.getDisplayHeight(), input.computeDuration(), video.hasHighDynamicRange(),
-  ])
-  return { file, width, height, duration, hdr, audio: await readAudio(input, duration) }
-})
+/** The caller disposes `input` when the video is no longer needed. */
+export async function open(file: File): Promise<Media> {
+  const input = read(file)
+  try {
+    if (!(await input.canRead())) throw new Error(t('Could not read “{0}”. MP4 and MOV videos are supported.', file.name))
+    const video = await input.getPrimaryVideoTrack()
+    if (!video) throw new Error(t('This file has no video track.'))
+    if (!(await video.canDecode())) throw new Error(t('This browser cannot decode the video in this file.'))
+    const [width, height, duration, hdr, stats] = await Promise.all([
+      video.getDisplayWidth(), video.getDisplayHeight(), input.computeDuration(), video.hasHighDynamicRange(),
+      video.computePacketStats(60),
+    ])
+    const frameRate = stats.averagePacketRate || 30
+    return { file, input, video, width, height, duration, frameRate, hdr, audio: await readAudio(input, duration) }
+  } catch (error) {
+    input.dispose()
+    throw error
+  }
+}
 
 /** The whole sound track as 16 kHz mono, which is what Whisper expects. */
 async function readAudio(input: Input, duration: number) {
@@ -57,10 +77,19 @@ async function readAudio(input: Input, duration: number) {
   return result
 }
 
+/** Turns the pixels from Rust into a picture and frees them. */
+export function paint(overlay: Overlay, canvas = new OffscreenCanvas(1, 1)) {
+  canvas.width = overlay.width
+  canvas.height = overlay.height
+  const pixels = new Uint8ClampedArray(overlay.pixels() as Uint8Array<ArrayBuffer>)
+  canvas.getContext('2d')!.putImageData(new ImageData(pixels, overlay.width, overlay.height), 0, 0)
+  overlay.free()
+  return canvas
+}
+
 /** Draws captions with the Rust renderer. The preview and the export share it, so they always look the same. */
 export class CaptionPainter {
   private readonly canvas = new OffscreenCanvas(1, 1)
-  private readonly context = this.canvas.getContext('2d')!
   private key = ''
   private place: { x: number; y: number } | null = null
 
@@ -79,12 +108,8 @@ export class CaptionPainter {
     this.place = null
     const overlay = at && this.engine.render(at[0]!, at[1]!)
     if (overlay) {
-      this.canvas.width = overlay.width
-      this.canvas.height = overlay.height
-      this.context.putImageData(
-        new ImageData(new Uint8ClampedArray(overlay.pixels()), overlay.width, overlay.height), 0, 0)
       this.place = { x: overlay.x, y: overlay.y }
-      overlay.free()
+      paint(overlay, this.canvas)
     }
     return true
   }
@@ -94,9 +119,11 @@ export class CaptionPainter {
   }
 }
 
-export const exportVideo = (media: Media, engine: Engine, report: (done: number) => void) => withInput(media.file, async (input) => {
-  const target = new BufferTarget()
-  const output = new Output({ format: new Mp4OutputFormat(), target })
+/** Writes the video piece by piece, so its length is not limited by memory. */
+export const exportVideo = (
+  media: Media, engine: Engine, stream: WritableStream, signal: AbortSignal, report: (done: number) => void,
+) => withInput(media.file, async (input) => {
+  const output = new Output({ format: new Mp4OutputFormat(), target: new StreamTarget(stream, { chunked: true }) })
   const canvas = new OffscreenCanvas(media.width, media.height)
   const context = canvas.getContext('2d', { alpha: false })!
   const painter = new CaptionPainter(engine)
@@ -117,9 +144,12 @@ export const exportVideo = (media: Media, engine: Engine, report: (done: number)
     },
   })
   const lost = conversion.discardedTracks.find(({ track }) => track.type === 'video' || track.type === 'audio')
-  if (lost) throw new Error(`This browser cannot export the ${lost.track.type} track of this file (${lost.reason}).`)
+  if (lost) throw new Error(t('This browser cannot export this video ({0}).', `${lost.track.type}: ${lost.reason}`))
   conversion.onProgress = report
-  await conversion.execute()
-  if (!target.buffer) throw new Error('The export produced no file.')
-  return new Blob([target.buffer], { type: 'video/mp4' })
+  signal.addEventListener('abort', () => conversion.cancel())
+  try {
+    await conversion.execute()
+  } catch (error) {
+    throw signal.aborted ? new Canceled() : error
+  }
 })
