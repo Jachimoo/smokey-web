@@ -1,0 +1,13 @@
+[package]
+name = "smokey-core"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+rustybuzz = "0.20"
+serde = { version = "1", features = ["derive"] }
+tiny-skia = "0.12"
+
+[dev-dependencies]
+serde_json = "1"
+

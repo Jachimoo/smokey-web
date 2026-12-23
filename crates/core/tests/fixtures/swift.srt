@@ -1,0 +1,23 @@
+1
+00:00:00,020 --> 00:00:01,400
+This little yellow boat crosses
+
+2
+00:00:01,400 --> 00:00:02,740
+the lake every morning.
+
+3
+00:00:02,980 --> 00:00:03,740
+Nobody knows who
+
+4
+00:00:03,740 --> 00:00:04,670
+is on board.
+
+5
+00:00:04,670 --> 00:00:05,220
+But the coffee
+
+6
+00:00:05,220 --> 00:00:06,560
+always smells great.

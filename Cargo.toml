@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/wasm"]
+
+[profile.release]
+lto = true
+codegen-units = 1
