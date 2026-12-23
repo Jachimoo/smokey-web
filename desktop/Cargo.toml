@@ -2,6 +2,7 @@
 name = "smokey"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 [features]
 # Runs the whole path on a video given in SMOKEY_SELFTEST and saves a report. See web/src/selftest.ts.

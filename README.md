@@ -90,4 +90,6 @@ The whole path can be tested in any browser. Put a video in `web/.selftest`, sta
 - speech recognition on Linux runs on the processor, so it is slower than on a graphics card
 - there is no Windows app
 
-The fonts in `web/public/fonts` are under the SIL Open Font License; the licenses are next to them.
+## License
+
+The code is under the [MIT License](LICENSE). The fonts in `web/public/fonts` are under the SIL Open Font License; the licenses are next to them.
