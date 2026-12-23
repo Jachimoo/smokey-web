@@ -5,11 +5,15 @@ mod files;
 mod menu;
 #[cfg(target_os = "linux")]
 mod speech;
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod stream;
 
 use std::{path::PathBuf, sync::Mutex};
 
 use files::Files;
-use tauri::{Emitter, Manager, State};
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
+use tauri::{Manager, State};
 
 /// Files given on the command line or opened from the file manager before the page was ready.
 struct Waiting(Mutex<Option<Vec<PathBuf>>>);
@@ -51,7 +55,12 @@ fn main() {
     #[cfg(target_os = "macos")]
     let builder = builder.on_menu_event(|app, event| menu::forward(app, event.id().as_ref()));
     #[cfg(target_os = "linux")]
-    let builder = builder.manage(speech::Speech::default());
+    let builder = builder.manage(speech::Speech::default()).setup(|app| {
+        let handle = app.handle().clone();
+        let address = stream::start(move |id| handle.state::<Files>().path(id))?;
+        let _ = app.state::<Files>().address.set(address);
+        Ok(())
+    });
     let app = builder
         .invoke_handler(tauri::generate_handler![
             files::open_paths,

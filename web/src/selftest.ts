@@ -50,7 +50,11 @@ async function run(params: URLSearchParams) {
     if (!media) throw new Error(errorText())
     Object.assign(report, { openMs: lap(), width: media.width, height: media.height, duration: media.duration, hdr: media.hdr })
 
-    report.preview = [await checkPreview(0), await checkPreview(media.duration / 2)]
+    report.preview = [await checkPreview(0), await checkPreview(media.duration / 2), await checkPlaying()]
+    if (params.has('preview')) {
+      await put(`${label}.json`, JSON.stringify(report, null, 1))
+      return
+    }
     const preset = params.get('preset')
     if (preset) engine.applyPreset(undefined, Number(preset))
     const speech = await transcribe()
@@ -133,4 +137,13 @@ async function checkPreview(time: number) {
   } catch (error) {
     return { ...state, brightness: String(error) }
   }
+}
+
+async function checkPlaying() {
+  const video = document.querySelector('video')!
+  video.currentTime = 1
+  const problem = await Promise.race([video.play().catch(String), new Promise((resolve) => setTimeout(resolve, 3000, 'no start'))])
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+  video.pause()
+  return { playedFrom: 1, to: video.currentTime, problem, error: video.error?.message }
 }

@@ -3,7 +3,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, OnceLock},
 };
 
 use serde::Serialize;
@@ -20,6 +20,8 @@ const VIDEOS: [&str; 5] = ["mp4", "mov", "m4v", "webm", "mkv"];
 pub struct Files {
     /// Files the page may read, by their number. The page never reads by path.
     opened: Mutex<Vec<PathBuf>>,
+    /// Where the video player finds them, when it cannot play from media://
+    pub address: OnceLock<String>,
     writers: Mutex<HashMap<u32, Writer>>,
 }
 
@@ -35,6 +37,7 @@ pub struct Opened {
     name: String,
     path: PathBuf,
     size: u64,
+    url: String,
 }
 
 fn text(error: impl std::fmt::Display) -> String {
@@ -50,10 +53,12 @@ impl Files {
         let details = path.metadata().ok().filter(|details| details.is_file())?;
         let mut opened = self.opened.lock().unwrap();
         opened.push(path.to_path_buf());
-        Some(Opened { id: opened.len() - 1, name: name(path), path: path.to_path_buf(), size: details.len() })
+        let id = opened.len() - 1;
+        let address = self.address.get().map_or("media://localhost", String::as_str);
+        Some(Opened { id, name: name(path), path: path.to_path_buf(), size: details.len(), url: format!("{address}/{id}") })
     }
 
-    fn path(&self, id: usize) -> Option<PathBuf> {
+    pub fn path(&self, id: usize) -> Option<PathBuf> {
         self.opened.lock().unwrap().get(id).cloned()
     }
 }
@@ -171,17 +176,10 @@ pub fn serve(files: &Files, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let range = request.headers().get(header::RANGE).and_then(|range| range.to_str().ok());
     match read(&path, range) {
         Ok((data, start, size)) => {
-            let kind = match path.extension().and_then(|kind| kind.to_str()).unwrap_or_default().to_lowercase().as_str() {
-                "mov" => "video/quicktime",
-                "webm" => "video/webm",
-                "mkv" => "video/x-matroska",
-                "json" => "application/json",
-                _ => "video/mp4",
-            };
             let end = (start + data.len() as u64).saturating_sub(1);
             response
                 .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
-                .header(header::CONTENT_TYPE, kind)
+                .header(header::CONTENT_TYPE, kind(&path))
                 .header(header::ACCEPT_RANGES, "bytes")
                 .header(header::CONTENT_LENGTH, data.len())
                 .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{size}"))
@@ -194,6 +192,16 @@ pub fn serve(files: &Files, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
 
 /// Players ask for "everything from here", but a part is enough and they ask again.
 const PART: u64 = 4 << 20;
+
+pub fn kind(path: &Path) -> &'static str {
+    match path.extension().and_then(|kind| kind.to_str()).unwrap_or_default().to_lowercase().as_str() {
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "json" => "application/json",
+        _ => "video/mp4",
+    }
+}
 
 fn read(path: &Path, range: Option<&str>) -> std::io::Result<(Vec<u8>, u64, u64)> {
     let mut file = File::open(path)?;
@@ -209,7 +217,7 @@ fn read(path: &Path, range: Option<&str>) -> std::io::Result<(Vec<u8>, u64, u64)
 }
 
 /// The end is not included.
-fn parse_range(range: &str, size: u64) -> Option<(u64, u64)> {
+pub fn parse_range(range: &str, size: u64) -> Option<(u64, u64)> {
     let (from, to) = range.strip_prefix("bytes=")?.split(',').next()?.split_once('-')?;
     let (start, end) = match (from.parse::<u64>(), to.parse::<u64>()) {
         (Ok(start), Ok(last)) => (start, last.saturating_add(1).min(size)),

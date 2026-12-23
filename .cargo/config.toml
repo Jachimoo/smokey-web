@@ -1,0 +1,3 @@
+# Without this the speech library is built only for processors like the one it is built on.
+[env]
+GGML_NATIVE = "OFF"

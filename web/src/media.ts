@@ -2,6 +2,7 @@ import {
   ALL_FORMATS, AudioBufferSink, Conversion, Input, Mp4OutputFormat, Output, QUALITY_HIGH, StreamTarget,
   type InputVideoTrack,
 } from 'mediabunny'
+import { isDesktop, isMac } from './desktop'
 import type { Source } from './files'
 import { t } from './i18n'
 import type { Engine, Overlay } from './wasm/smokey_wasm'
@@ -120,6 +121,12 @@ export class CaptionPainter {
   }
 }
 
+/** The encoder of WebKitGTK uses all it is allowed, so a small video would become many times larger. */
+function bitrate({ file, duration, width, height }: Media) {
+  const high = 13e6 * (width * height / (1920 * 1080)) ** 0.95
+  return Math.round(Math.min(Math.max((2 * 8 * file.size) / duration, high / 5), high))
+}
+
 /** Writes the video piece by piece, so its length is not limited by memory. */
 export const exportVideo = (
   media: Media, engine: Engine, stream: WritableStream, signal: AbortSignal, report: (done: number) => void,
@@ -133,7 +140,7 @@ export const exportVideo = (
     output,
     video: {
       codec: 'avc',
-      quality: QUALITY_HIGH,
+      ...(isDesktop && !isMac ? { bitrate: bitrate(media) } : { quality: QUALITY_HIGH }),
       forceTranscode: true,
       allowTransformationMetadata: false,
       process(sample) {

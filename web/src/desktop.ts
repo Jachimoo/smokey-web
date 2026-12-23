@@ -10,18 +10,18 @@ import type { SpeechEvent, SpeechRequest, SpeechResult } from './speech'
 export const isDesktop = '__TAURI_INTERNALS__' in globalThis
 export const isMac = /Mac/.test(navigator.userAgent)
 
-type Opened = { id: number; name: string; path: string; size: number }
+type Opened = { id: number; name: string; path: string; size: number; url: string }
 
-function toSource({ id, name, path, size }: Opened): Source {
-  const url = `media://localhost/${id}`
+function toSource({ id, name, path, size, url }: Opened): Source {
+  const address = `media://localhost/${id}`
   const read = async (start: number, end: number) => {
-    const response = await fetch(url, { headers: { Range: `bytes=${start}-${end - 1}` } })
+    const response = await fetch(address, { headers: { Range: `bytes=${start}-${end - 1}` } })
     if (response.status !== 206) throw new Error(`${name}: ${response.status}`)
     return new Uint8Array(await response.arrayBuffer())
   }
   return {
     name, path, size, url,
-    text: async () => (await fetch(url)).text(),
+    text: async () => (await fetch(address)).text(),
     media: () => new CustomSource({ getSize: () => size, read, prefetchProfile: 'fileSystem' }),
     check: () => read(0, 1),
     close: () => {},
