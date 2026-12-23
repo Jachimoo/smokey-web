@@ -8,13 +8,16 @@
     "dev": "npm run core && vite",
     "check": "tsc --noEmit && node check-locales.mjs",
     "build": "npm run core && npm run check && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "app": "cd ../desktop && tauri build"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
+    "@tauri-apps/api": "^2.13.0",
     "mediabunny": "^1.66.8"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"
   }

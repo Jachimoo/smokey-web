@@ -220,9 +220,11 @@ impl Engine {
         self.0.srt()
     }
 
-    pub fn save(&self, video: &str, language: Option<String>, id: &js_sys::Function) -> Result<String, JsError> {
+    pub fn save(
+        &self, video: &str, relative: Option<String>, language: Option<String>, id: &js_sys::Function,
+    ) -> Result<String, JsError> {
         let id = || id.call0(&JsValue::NULL).ok().and_then(|id| id.as_string()).unwrap_or_default();
-        Ok(self.0.save(video, language, id)?)
+        Ok(self.0.save(video, relative, language, id)?)
     }
 
     #[wasm_bindgen(js_name = markSaved)]

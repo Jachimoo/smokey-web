@@ -1,3 +1,4 @@
+import { isDesktop, native } from './desktop'
 import type { Word } from './editor'
 import { Canceled } from './media'
 
@@ -12,13 +13,20 @@ export type SpeechEvent =
   | ({ type: 'done' } & SpeechResult)
   | { type: 'error'; message: string }
 
-export async function hasWebGPU() {
-  return Boolean(await navigator.gpu?.requestAdapter().catch(() => null))
-}
+/** Whether the desktop app recognizes speech itself, because its window has no WebGPU. */
+export const isNative = isDesktop && await native.hasSpeech()
+
+export const canRecognize = async () => isNative || Boolean(await navigator.gpu?.requestAdapter().catch(() => null))
+
+/** Sizes of the models in MB. */
+export const modelSizes: Record<ModelName, number> = isNative
+  ? { accurate: 574, balanced: 190, fast: 60 }
+  : { accurate: 565, balanced: 410, fast: 205 }
 
 let worker: Worker | undefined
 
 export function recognize(request: SpeechRequest, signal: AbortSignal, report: (event: SpeechEvent) => void) {
+  if (isNative) return native.recognize(request, signal, report)
   worker ??= new Worker(new URL('./speech.worker.ts', import.meta.url), { type: 'module' })
   const current = worker
   return new Promise<SpeechResult>((resolve, reject) => {

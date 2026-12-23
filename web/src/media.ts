@@ -1,14 +1,15 @@
 import {
-  ALL_FORMATS, AudioBufferSink, BlobSource, Conversion, Input, Mp4OutputFormat, Output, QUALITY_HIGH, StreamTarget,
+  ALL_FORMATS, AudioBufferSink, Conversion, Input, Mp4OutputFormat, Output, QUALITY_HIGH, StreamTarget,
   type InputVideoTrack,
 } from 'mediabunny'
+import type { Source } from './files'
 import { t } from './i18n'
 import type { Engine, Overlay } from './wasm/smokey_wasm'
 
 export const RATE = 16000
 
 export type Media = {
-  file: File; input: Input; video: InputVideoTrack
+  file: Source; input: Input; video: InputVideoTrack
   width: number; height: number; duration: number; frameRate: number; hdr: boolean
   audio: Float32Array<ArrayBuffer> | null
 }
@@ -16,9 +17,9 @@ export type Media = {
 /** Someone pressed Cancel, so there is nothing to report. */
 export class Canceled extends Error {}
 
-const read = (file: Blob) => new Input({ source: new BlobSource(file), formats: ALL_FORMATS })
+const read = (file: Source) => new Input({ source: file.media(), formats: ALL_FORMATS })
 
-export async function withInput<T>(file: Blob, action: (input: Input) => Promise<T>) {
+export async function withInput<T>(file: Source, action: (input: Input) => Promise<T>) {
   const input = read(file)
   try {
     return await action(input)
@@ -28,7 +29,7 @@ export async function withInput<T>(file: Blob, action: (input: Input) => Promise
 }
 
 /** The caller disposes `input` when the video is no longer needed. */
-export async function open(file: File): Promise<Media> {
+export async function open(file: Source): Promise<Media> {
   const input = read(file)
   try {
     if (!(await input.canRead())) throw new Error(t('Could not read “{0}”. MP4 and MOV videos are supported.', file.name))

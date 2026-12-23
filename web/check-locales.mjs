@@ -9,8 +9,10 @@ for (const file of readdirSync('src').filter((file) => file.endsWith('.ts'))) {
   for (const [call] of code.matchAll(/\bt\([^;\n]*/g)) {
     for (const [, key] of call.matchAll(/'((?:[^'\\]|\\.)+)'/g)) if (/^[“A-Z{]|^from |^captions$|^unknown error$/.test(key)) keys.add(key)
   }
-  for (const [, key] of code.matchAll(/\['\w+', '([A-Z][^']+)', \d+\]/g)) keys.add(key)
+  for (const [, key] of code.matchAll(/\['\w+', '([A-Z][^']+\{0\} MB\))'\]/g)) keys.add(key)
 }
+const menu = readFileSync('../desktop/src/menu.rs', 'utf8')
+for (const [, key] of menu.matchAll(/(?:named\(|submenu\(|item\("[\w-]+", )"([^"]+)"/g)) if (key !== 'smokey') keys.add(key)
 let failed = false
 for (const file of readdirSync('src/locales')) {
   const texts = JSON.parse(readFileSync(`src/locales/${file}`, 'utf8'))

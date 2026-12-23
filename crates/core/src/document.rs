@@ -283,13 +283,13 @@ impl Document {
         srt::format(&self.state.captions)
     }
 
-    /// `ids` gives every caption a UUID.
-    pub fn save(&self, video: &str, language: Option<String>, mut ids: impl FnMut() -> String) -> serde_json::Result<String> {
+    /// `relative` leads from the folder of the project to the video, and `ids` gives every caption a UUID.
+    pub fn save(&self, video: &str, relative: Option<String>, language: Option<String>, mut ids: impl FnMut() -> String) -> serde_json::Result<String> {
         let captions = self.state.captions.iter().map(|caption| SavedCaption { id: ids(), caption: caption.clone() }).collect();
         let project = Project {
             version: VERSION,
             video_path: video.to_string(),
-            video_relative_path: Some(file_name(video).to_string()),
+            video_relative_path: relative.or_else(|| Some(file_name(video).to_string())),
             language,
             segmentation: self.options,
             style: self.state.style.clone(),
@@ -410,7 +410,7 @@ mod tests {
         let highlight = WordHighlight { mode: crate::style::HighlightMode::Box, color: crate::style::Rgba::hex(0xFF0000), is_permanent: true };
         document.set_highlight(1, 0, Some(highlight), 0);
         assert!(document.is_dirty());
-        let text = document.save("/filmy/Żółta łódź.mp4", Some("pl".into()), || "ID".into()).unwrap();
+        let text = document.save("/filmy/Żółta łódź.mp4", None, Some("pl".into()), || "ID".into()).unwrap();
         document.mark_saved();
         assert!(!document.is_dirty());
         let info = Document::read_info(&text).unwrap();

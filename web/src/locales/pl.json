@@ -142,5 +142,22 @@
  "Fast, less exact ({0} MB)": "Szybki, mniej dokładny ({0} MB)",
  "This browser cannot decode the video in this file.": "Ta przeglądarka nie odczyta obrazu z tego pliku.",
  "This browser cannot export this video ({0}).": "Ta przeglądarka nie zapisze tego filmu ({0}).",
- "Opacity": "Krycie"
+ "Opacity": "Krycie",
+ "File": "Plik",
+ "Edit": "Edycja",
+ "Window": "Okno",
+ "About smokey": "O programie smokey",
+ "Hide smokey": "Ukryj smokey",
+ "Hide Others": "Ukryj pozostałe",
+ "Quit smokey": "Zakończ smokey",
+ "Cut Text": "Wytnij",
+ "Copy": "Kopiuj",
+ "Paste": "Wklej",
+ "Select All": "Zaznacz wszystko",
+ "Minimize": "Zminimalizuj",
+ "Full Screen": "Pełny ekran",
+ "Show in Folder": "Pokaż w folderze",
+ "Open Video or Project…": "Otwórz film lub projekt…",
+ "Export MP4 Video…": "Eksportuj film MP4…",
+ "Export SRT Captions…": "Eksportuj napisy SRT…"
 }

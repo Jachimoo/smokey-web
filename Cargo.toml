@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/wasm"]
+members = ["crates/core", "crates/speech", "crates/wasm", "desktop"]
+default-members = ["crates/core", "crates/wasm"]
 
 [profile.release]
 lto = true

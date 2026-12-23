@@ -1,5 +1,7 @@
 import { CanvasSink } from 'mediabunny'
-import { temporaryFile } from './files'
+import { invoke } from '@tauri-apps/api/core'
+import { isDesktop, native } from './desktop'
+import { fromFile, temporaryFile, writeText, type NewFile, type Source } from './files'
 import { engine, makeVideo, openVideo, transcribe } from './main'
 import { withInput } from './media'
 import { modelCache } from './modelcache'
@@ -7,12 +9,22 @@ import { modelCache } from './modelcache'
 /**
  * Runs the whole path in the current browser: /?selftest=name.mp4&language=pl&model=fast
  * Reads .selftest/name.mp4 and saves the video, the captions and a report to .selftest/out.
+ * The desktop app with the feature "selftest" gets the same text from SMOKEY_SELFTEST, plus &folder=/path/of/.selftest
  */
-export async function run(params: URLSearchParams) {
+export async function start() {
+  const query = isDesktop ? await invoke<string | null>('selftest') : location.search
+  if (query?.includes('selftest=')) await run(new URLSearchParams(query))
+}
+
+async function run(params: URLSearchParams) {
   const source = params.get('selftest')!
   const label = params.get('label') ?? source.replace(/\.\w+$/, '')
   const report: Record<string, unknown> = { source, browser: navigator.userAgent }
-  const put = (name: string, body: BodyInit) => fetch(`/__selftest/${name}`, { method: 'PUT', body })
+  const folder = params.get('folder')
+  const put = async (name: string, body: string | Blob) => {
+    if (!folder) await fetch(`/__selftest/${name}`, { method: 'PUT', body })
+    else if (typeof body === 'string') await writeText(await native.write(`${folder}/out/${name}`), body)
+  }
   if (params.has('storage')) {
     await put(`${label}-storage.json`, JSON.stringify(await checkStorage(), null, 1))
     return
@@ -31,13 +43,14 @@ export async function run(params: URLSearchParams) {
       const value = params.get(id)
       if (value) (document.getElementById(id) as HTMLSelectElement).value = value
     }
-    const blob = await (await fetch(`/__selftest/${source}`)).blob()
+    const [file] = folder ? await native.open([`${folder}/${source}`]) : [fromFile(new File([await (await fetch(`/__selftest/${source}`)).blob()], source))]
     let clock = performance.now()
     const lap = () => Math.round(-clock + (clock = performance.now()))
-    const media = await openVideo(new File([blob], source))
+    const media = await openVideo(file!)
     if (!media) throw new Error(errorText())
     Object.assign(report, { openMs: lap(), width: media.width, height: media.height, duration: media.duration, hdr: media.hdr })
 
+    report.preview = [await checkPreview(0), await checkPreview(media.duration / 2)]
     const preset = params.get('preset')
     if (preset) engine.applyPreset(undefined, Number(preset))
     const speech = await transcribe()
@@ -50,11 +63,13 @@ export async function run(params: URLSearchParams) {
 
     if (params.get('export') !== 'no') {
       lap()
-      const file = { ...await temporaryFile('selftest.mp4'), finish: async () => {} }
-      if (!(await makeVideo(file))) throw new Error(errorText())
-      const result = await file.read()
+      const output: NewFile & { read?: () => Promise<File> } = folder
+        ? await native.write(`${folder}/out/${label}.mp4`) : { ...await temporaryFile('selftest.mp4'), finish: async () => {} }
+      if (!(await makeVideo(output))) throw new Error(errorText())
+      const blob = await output.read?.()
+      const result = blob ? fromFile(blob) : (await native.open([output.path!]))[0]!
       Object.assign(report, { exportMs: lap(), exportBytes: result.size, output: await describe(result) })
-      await put(`${label}.mp4`, result)
+      if (blob) await put(`${label}.mp4`, blob)
     }
     report.ok = true
   } catch (error) {
@@ -65,7 +80,7 @@ export async function run(params: URLSearchParams) {
   document.title = report.ok ? 'selftest ok' : 'selftest failed'
 }
 
-const describe = (file: Blob) => withInput(file, async (input) => {
+const describe = (file: Source) => withInput(file, async (input) => {
   const video = (await input.getPrimaryVideoTrack())!
   const audio = await input.getPrimaryAudioTrack()
   let frames = 0
@@ -101,4 +116,21 @@ async function checkStorage() {
   report.estimate = await navigator.storage.estimate()
   await (await root.getDirectoryHandle('models')).removeEntry('test').catch(() => {})
   return report
+}
+
+/** Shows a moment of the video in the window and reads its colors back. */
+async function checkPreview(time: number) {
+  const video = document.querySelector('video')!
+  video.currentTime = time
+  await new Promise((resolve) => setTimeout(resolve, 1500))
+  const canvas = new OffscreenCanvas(8, 8)
+  const context = canvas.getContext('2d')!
+  const state = { wanted: time, time: video.currentTime, ready: video.readyState, network: video.networkState, error: video.error?.message, width: video.videoWidth }
+  try {
+    context.drawImage(video, 0, 0, 8, 8)
+    const colors = context.getImageData(0, 0, 8, 8).data
+    return { ...state, brightness: Math.round(colors.reduce((sum, value) => sum + value, 0) / colors.length) }
+  } catch (error) {
+    return { ...state, brightness: String(error) }
+  }
 }
